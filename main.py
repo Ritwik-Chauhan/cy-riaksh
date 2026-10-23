@@ -1,11 +1,18 @@
 
 import hashlib
+import json
 import os
 import tempfile
+import uuid
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+
 from androguard.core.apk import APK
+from database import Base, SessionLocal, engine
+from models import Analysis
 
 
 app = FastAPI(
@@ -14,7 +21,7 @@ app = FastAPI(
         "AI-assisted Android application security "
         "and forensic analysis platform"
     ),
-    version="1.1.0",
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -22,11 +29,17 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+        "http://localhost:5175",
+        "http://127.0.0.1:5175",
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+Base.metadata.create_all(bind=engine)
 
 MAX_FILE_SIZE = 200 * 1024 * 1024
 
@@ -40,25 +53,71 @@ HIGH_RISK_PERMISSIONS = {
 }
 
 MEDIUM_RISK_PERMISSIONS = {
-    "android.permission.CAMERA":
-        "Can access the camera",
-    "android.permission.RECORD_AUDIO":
-        "Can record audio",
-    "android.permission.READ_SMS":
-        "Can read SMS messages",
-    "android.permission.SEND_SMS":
-        "Can send SMS messages",
-    "android.permission.RECEIVE_SMS":
-        "Can receive SMS messages",
-    "android.permission.READ_CALL_LOG":
-        "Can read call history",
-    "android.permission.READ_CONTACTS":
-        "Can access contacts",
+    "android.permission.CAMERA": "Can access the camera",
+    "android.permission.RECORD_AUDIO": "Can record audio",
+    "android.permission.READ_SMS": "Can read SMS messages",
+    "android.permission.SEND_SMS": "Can send SMS messages",
+    "android.permission.RECEIVE_SMS": "Can receive SMS messages",
+    "android.permission.READ_CALL_LOG": "Can read call history",
+    "android.permission.READ_CONTACTS": "Can access contacts",
     "android.permission.ACCESS_FINE_LOCATION":
         "Can access precise device location",
     "android.permission.READ_PHONE_STATE":
         "Can access certain phone-state information",
 }
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def get_analysis_record(analysis_id: str):
+    db: Session = SessionLocal()
+    try:
+        record = (
+            db.query(Analysis)
+            .filter(Analysis.analysis_id == analysis_id)
+            .first()
+        )
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Analysis not found.",
+            )
+        return {
+            "analysis_id": record.analysis_id,
+            "filename": record.filename,
+            "status": record.status,
+            "created_at": record.created_at.isoformat() + "Z",
+            "updated_at": record.updated_at.isoformat() + "Z",
+            "result": (
+                json.loads(record.result_json)
+                if record.result_json
+                else None
+            ),
+            "error": record.error_message,
+        }
+    finally:
+        db.close()
+
+
+def update_analysis(analysis_id, status, result=None, error=None):
+    db: Session = SessionLocal()
+    try:
+        record = (
+            db.query(Analysis)
+            .filter(Analysis.analysis_id == analysis_id)
+            .first()
+        )
+        if record is not None:
+            record.status = status
+            record.updated_at = utc_now()
+            record.error_message = error
+            if result is not None:
+                record.result_json = json.dumps(result)
+            db.commit()
+    finally:
+        db.close()
 
 
 @app.get("/")
@@ -89,7 +148,6 @@ def inspect_permissions(permissions):
                 "description": HIGH_RISK_PERMISSIONS[permission],
                 "category": "Sensitive permission",
             })
-
         elif permission in MEDIUM_RISK_PERMISSIONS:
             findings.append({
                 "severity": "Medium",
@@ -102,10 +160,7 @@ def inspect_permissions(permissions):
 
 
 def calculate_risk_score(findings):
-    """
-    Explainable permission-based screening score.
-    This is NOT a malware probability.
-    """
+    """Permission-based screening score, not malware probability."""
     points = {
         "High": 25,
         "Medium": 10,
@@ -130,30 +185,102 @@ def calculate_risk_score(findings):
         "risk_score": score,
         "risk_level": level,
         "risk_score_method": (
-            "High indicator = 25 points; "
-            "Medium indicator = 10 points; "
+            "High indicator = 25 points; Medium indicator = 10 points; "
             "Low indicator = 5 points; maximum = 100."
         ),
         "risk_score_note": (
             "This score summarizes configured permission indicators. "
-            "It is not a malware probability or a confirmed malware verdict."
+            "It is not a malware probability or confirmed malware verdict."
         ),
+    }
+
+
+def analyze_apk_file(temp_path, filename, file_size, sha256_hash):
+    apk = APK(temp_path)
+
+    if not apk.is_valid_APK():
+        raise ValueError("The uploaded file is not a valid APK.")
+
+    permissions = sorted(set(apk.get_permissions() or []))
+
+    findings = inspect_permissions(permissions)
+
+    high_count = sum(item["severity"] == "High" for item in findings)
+    medium_count = sum(item["severity"] == "Medium" for item in findings)
+    low_count = sum(item["severity"] == "Low" for item in findings)
+
+    risk = calculate_risk_score(findings)
+
+    metadata = {
+        "app_name": apk.get_app_name() or "Unknown",
+        "package_name": apk.get_package() or "Unknown",
+        "version_name": apk.get_androidversion_name() or "Unknown",
+        "version_code": apk.get_androidversion_code() or "Unknown",
+        "file_name": os.path.basename(filename),
+        "file_size_bytes": file_size,
+        "file_size_kb": round(file_size / 1024, 2),
+        "sha256": sha256_hash,
+        "permissions": permissions,
+        "permission_count": len(permissions),
+    }
+
+    return {
+        "status": "success",
+        "message": "APK uploaded and analyzed successfully.",
+        "metadata": metadata,
+        "security_findings": findings,
+        "finding_count": len(findings),
+        "severity_counts": {
+            "high": high_count,
+            "medium": medium_count,
+            "low": low_count,
+            "total": len(findings),
+        },
+        **risk,
+        "security_analysis_status": "Permission review completed",
+        "analysis_status": "Metadata extracted",
+        "malware_verdict": "Not determined",
+        "analysis_limitations": [
+            "Permission indicators do not confirm malware.",
+            "Code-level malware scanning is not integrated.",
+            "Runtime behavioral analysis is not integrated.",
+            "The risk score is a screening score, not a probability.",
+        ],
     }
 
 
 @app.post("/upload-apk")
 async def upload_apk(file: UploadFile = File(...)):
-    filename = file.filename or ""
+    filename = os.path.basename(file.filename or "")
 
     if not filename.lower().endswith(".apk"):
+        await file.close()
         raise HTTPException(
             status_code=400,
             detail="Invalid file type. Please upload an .apk file.",
         )
 
+    analysis_id = str(uuid.uuid4())
+
+    db: Session = SessionLocal()
+    try:
+        record = Analysis(
+            analysis_id=analysis_id,
+            filename=filename,
+            status="queued",
+            created_at=utc_now(),
+            updated_at=utc_now(),
+        )
+        db.add(record)
+        db.commit()
+    finally:
+        db.close()
+
     temp_path = None
 
     try:
+        update_analysis(analysis_id, "processing")
+
         digest = hashlib.sha256()
         file_size = 0
 
@@ -165,7 +292,6 @@ async def upload_apk(file: UploadFile = File(...)):
 
             while True:
                 chunk = await file.read(1024 * 1024)
-
                 if not chunk:
                     break
 
@@ -186,88 +312,44 @@ async def upload_apk(file: UploadFile = File(...)):
                 detail="The uploaded APK file is empty.",
             )
 
-        sha256_hash = digest.hexdigest()
-
-        try:
-            apk = APK(temp_path)
-
-            if not apk.is_valid_APK():
-                raise ValueError("The uploaded file is not a valid APK.")
-
-            permissions = sorted(set(apk.get_permissions() or []))
-
-            app_name = apk.get_app_name() or "Unknown"
-            package_name = apk.get_package() or "Unknown"
-            version_name = apk.get_androidversion_name() or "Unknown"
-            version_code = apk.get_androidversion_code() or "Unknown"
-
-        except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Unable to parse this APK. "
-                    "Please upload a valid Android APK file."
-                ),
-            ) from exc
-
-        findings = inspect_permissions(permissions)
-
-        high_count = sum(
-            item["severity"] == "High" for item in findings
-        )
-        medium_count = sum(
-            item["severity"] == "Medium" for item in findings
-        )
-        low_count = sum(
-            item["severity"] == "Low" for item in findings
+        result = analyze_apk_file(
+            temp_path,
+            filename,
+            file_size,
+            digest.hexdigest(),
         )
 
-        risk = calculate_risk_score(findings)
+        result["analysis_id"] = analysis_id
+        result["analysis_job_status"] = "completed"
 
-        metadata = {
-            "app_name": app_name,
-            "package_name": package_name,
-            "version_name": version_name,
-            "version_code": version_code,
-            "file_name": os.path.basename(filename),
-            "file_size_bytes": file_size,
-            "file_size_kb": round(file_size / 1024, 2),
-            "sha256": sha256_hash,
-            "permissions": permissions,
-            "permission_count": len(permissions),
-        }
+        update_analysis(
+            analysis_id,
+            "completed",
+            result=result,
+        )
 
-        return {
-            "status": "success",
-            "message": "APK uploaded and analyzed successfully.",
-            "metadata": metadata,
-            "security_findings": findings,
-            "finding_count": len(findings),
-            "severity_counts": {
-                "high": high_count,
-                "medium": medium_count,
-                "low": low_count,
-                "total": len(findings),
-            },
-            **risk,
-            "security_analysis_status": "Permission review completed",
-            "analysis_status": "Metadata extracted",
-            "malware_verdict": "Not determined",
-            "analysis_limitations": [
-                "Permission indicators do not confirm malware.",
-                "Code-level malware scanning is not integrated.",
-                "Runtime behavioral analysis is not integrated.",
-                "The risk score is a screening score, not a probability.",
-            ],
-        }
+        return result
 
-    except HTTPException:
+    except HTTPException as exc:
+        update_analysis(
+            analysis_id,
+            "failed",
+            error=str(exc.detail),
+        )
         raise
 
     except Exception as exc:
+        update_analysis(
+            analysis_id,
+            "failed",
+            error="Unable to analyze this APK. Please upload a valid Android APK.",
+        )
         raise HTTPException(
-            status_code=500,
-            detail="An unexpected error occurred during APK analysis.",
+            status_code=400,
+            detail=(
+                "Unable to parse or analyze this APK. "
+                "Please upload a valid Android APK file."
+            ),
         ) from exc
 
     finally:
@@ -278,3 +360,50 @@ async def upload_apk(file: UploadFile = File(...)):
                 os.remove(temp_path)
             except OSError:
                 pass
+
+
+@app.get("/analyses")
+def list_analyses():
+    """List saved analyses, newest first."""
+    db: Session = SessionLocal()
+    try:
+        records = (
+            db.query(Analysis)
+            .order_by(Analysis.id.desc())
+            .all()
+        )
+        return {
+            "total": len(records),
+            "analyses": [
+                {
+                    "analysis_id": record.analysis_id,
+                    "filename": record.filename,
+                    "status": record.status,
+                    "created_at": record.created_at.isoformat() + "Z",
+                    "updated_at": record.updated_at.isoformat() + "Z",
+                }
+                for record in records
+            ],
+        }
+    finally:
+        db.close()
+
+
+@app.get("/analysis/{analysis_id}")
+def get_analysis(analysis_id: str):
+    """Get one analysis job and its result using its ID."""
+    return get_analysis_record(analysis_id)
+
+
+@app.get("/analysis/{analysis_id}/status")
+def get_analysis_status(analysis_id: str):
+    """Get the current status of one analysis job."""
+    record = get_analysis_record(analysis_id)
+    return {
+        "analysis_id": record["analysis_id"],
+        "filename": record["filename"],
+        "status": record["status"],
+        "created_at": record["created_at"],
+        "updated_at": record["updated_at"],
+        "error": record["error"],
+    }

@@ -440,3 +440,228 @@ footer {
     font-size: 22px;
   }
 }
+
+/* ========================================
+   SENTINEL APK — SAVED INVESTIGATIONS
+   ======================================== */
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid #293852;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #121e32, #0e192b);
+  transition: border-color 0.2s ease, transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.history-item:hover {
+  border-color: #625bcb;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.history-file-icon {
+  width: 46px;
+  height: 50px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid #3a3a70;
+  border-radius: 11px;
+  background: #242548;
+  color: #c3beff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.history-file-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-file-details h3 {
+  margin: 0 0 8px;
+  color: #edf2ff;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.history-file-details p {
+  margin: 5px 0 0;
+  color: #8f9eb8;
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.history-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.history-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #8f9eb8;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.history-status .status-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  background: #8f9eb8;
+}
+
+.history-status.complete .status-dot {
+  background: #36d6a0;
+  box-shadow: 0 0 8px rgba(54, 214, 160, 0.3);
+}
+
+.open-investigation-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border: 1px solid #514da1;
+  border-radius: 8px;
+  background: #242548;
+  color: #d0cdff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.open-investigation-button:hover:not(:disabled) {
+  border-color: #7770ff;
+  background: #635bff;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(99, 91, 255, 0.22);
+}
+
+.open-investigation-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.history-note {
+  margin-top: 18px;
+  padding-top: 15px;
+  border-top: 1px solid #26334a;
+  color: #8190aa;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.result-actions .analyze-button {
+  width: auto;
+  flex: 1;
+  margin-top: 0;
+}
+
+.result-actions .choose-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+  cursor: pointer;
+}
+
+#analysis-results {
+  scroll-margin-top: 24px;
+  outline: none;
+}
+
+.error-message {
+  padding: 14px 16px;
+  border: 1px solid #693443;
+  border-radius: 9px;
+  background: #291a2a;
+  color: #ffadb5;
+  line-height: 1.7;
+}
+
+.error-message p {
+  margin: 7px 0;
+}
+
+.error-message .choose-button {
+  display: inline-block;
+  background: transparent;
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+.dropzone:focus-within {
+  outline: 2px solid #8c85ff;
+  outline-offset: 3px;
+}
+
+@media (max-width: 650px) {
+  .history-item {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+
+  .history-file-details {
+    flex: 1;
+    width: calc(100% - 65px);
+  }
+
+  .history-actions {
+    width: 100%;
+    padding-left: 62px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .open-investigation-button {
+    padding: 10px 12px;
+  }
+}
+
+@media (max-width: 400px) {
+  .history-actions {
+    padding-left: 0;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .result-actions {
+    flex-direction: column;
+  }
+
+  .result-actions .analyze-button {
+    width: 100%;
+  }
+}

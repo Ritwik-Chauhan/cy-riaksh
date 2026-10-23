@@ -56,3 +56,5 @@ eggs/
 .eggs/
 wheels/
 *.egg-info/
+
+sentinel.db
