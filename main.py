@@ -58,6 +58,7 @@ def main() -> int:
             prediction["evaluation_summary"] = {
                 "holdout_rows": evaluation["split"]["test_rows"],
                 "metrics": evaluation["metrics"],
+                "cross_validation": evaluation["cross_validation"],
                 "confusion_matrix_labels": evaluation["metrics"]["confusion_matrix_labels"],
                 "threshold_analysis": evaluation["threshold_analysis"],
             }
@@ -65,6 +66,8 @@ def main() -> int:
             from src.verdict import apply_ml_verdict
             verdict = apply_ml_verdict(report, prediction)
             output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+            from src.investigation_report import write_investigation_report
+            investigation_path = write_investigation_report(output_path)
             evaluation_path = PROJECT_ROOT / "reports" / "random_forest_evaluation.json"
             evaluation_path.write_text(json.dumps(evaluation, indent=2, ensure_ascii=False), encoding="utf-8")
             aligned["ml_classification"] = prediction
@@ -80,7 +83,7 @@ def main() -> int:
             label = prediction.get("predicted_label") or prediction.get("status")
             metrics = evaluation["metrics"]
             class_metrics = metrics["precision_recall_f1_support"]["YES"]
-            print(f"ML prediction: {label} (decision threshold {threshold:.2f}; MALICIOUS requires malicious score >= benign score)")
+            print(f"ML prediction: {label} (decision threshold {threshold:.2f}; selected using training-only out-of-fold balanced accuracy)")
             print(f"Final automated verdict: {verdict.get('final_verdict_status', 'NOT_DETERMINED')} ({verdict.get('confidence', 'UNAVAILABLE')} confidence; {verdict.get('verdict_basis')})")
             print(f"Verdict basis: {'; '.join(verdict.get('reasons', [])[:3])}")
             print(f"Forest scores: malicious={prediction.get('model_scores', {}).get('MALICIOUS', 0):.3f}, benign={prediction.get('model_scores', {}).get('BENIGN', 0):.3f} (not calibrated probabilities)")
@@ -96,12 +99,13 @@ def main() -> int:
             warned = coverage.get("completed_with_warnings", [])
             if warned:
                 print(f"Analyzer warnings: {', '.join(warned)}; see report for details")
-            print(f"Reports: {output_path}; {aligned_path}; {result.get('correlated_output_file')}; {evaluation_path}")
+            print(f"Reports: {output_path}; {aligned_path}; {result.get('correlated_output_file')}; {investigation_path}; {evaluation_path}")
         elif not args.no_ml_align:
             print(f"ML alignment skipped: dataset not found at {args.dataset}")
 
         if args.no_ml_align or not args.dataset.is_file():
             print(f"Correlated evidence: {result.get('correlated_output_file')}")
+            print(f"Investigation report: {result.get('investigation_report_file')}")
         return 0
     except Exception as error:
         print(f"Analysis failed: {type(error).__name__}: {error}", file=sys.stderr)

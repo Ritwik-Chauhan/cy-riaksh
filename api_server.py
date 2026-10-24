@@ -119,6 +119,7 @@ def _analyse_upload(filename: str, content: bytes):
         prediction["evaluation_summary"] = {
             "holdout_rows": evaluation["split"]["test_rows"],
             "metrics": evaluation["metrics"],
+            "cross_validation": evaluation["cross_validation"],
             "confusion_matrix_labels": evaluation["metrics"]["confusion_matrix_labels"],
         }
         report["ml_classification"] = prediction
@@ -127,6 +128,8 @@ def _analyse_upload(filename: str, content: bytes):
 
         # Rewrite reports with the original upload filename and model result.
         output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        from src.investigation_report import write_investigation_report
+        write_investigation_report(output_path)
         aligned["ml_classification"] = prediction
         feature_path.write_text(json.dumps(aligned, indent=2, ensure_ascii=False), encoding="utf-8")
         correlated = json.loads(Path(generated["correlated_output_file"]).read_text(encoding="utf-8"))
@@ -146,7 +149,16 @@ def _analyse_upload(filename: str, content: bytes):
         return {
             "analysis_id": analysis_id,
             "status": "COMPLETED_WITH_WARNINGS" if analyzer_issues else "COMPLETED",
-            "apk": {"file_name": filename, "package_name": report.get("apk", {}).get("package_name"), "sha256": (report.get("apk", {}).get("hashes") or {}).get("sha256")},
+            "apk": {
+                "file_name": filename,
+                "package_name": report.get("apk", {}).get("package_name"),
+                "file_size_bytes": report.get("apk", {}).get("file_size_bytes"),
+                "hashes": report.get("apk", {}).get("hashes", {}),
+                "version_name": (report.get("analyzers", {}).get("manifest", {}).get("data") or {}).get("version_name"),
+                "version_code": (report.get("analyzers", {}).get("manifest", {}).get("data") or {}).get("version_code"),
+                "min_sdk": (report.get("analyzers", {}).get("manifest", {}).get("data") or {}).get("min_sdk"),
+                "target_sdk": (report.get("analyzers", {}).get("manifest", {}).get("data") or {}).get("target_sdk"),
+            },
             "assessment": {
                 "ml_prediction": prediction.get("predicted_label"),
                 "ml_status": prediction.get("status"),
@@ -163,6 +175,9 @@ def _analyse_upload(filename: str, content: bytes):
             },
             "ml_classification": prediction,
             "risk_assessment": report.get("risk_assessment"),
+            "mitre_attack_mapping": report.get("mitre_attack_mapping", {}),
+            "native_libraries": (report.get("analyzers", {}).get("native_libraries", {}).get("data") or {}),
+            "packer_analysis": (report.get("analyzers", {}).get("packer_indicators", {}).get("data") or {}),
             "aligned_features": {
                 "features": aligned.get("features", {}),
                 "feature_status": aligned.get("feature_status", {}),
@@ -176,6 +191,7 @@ def _analyse_upload(filename: str, content: bytes):
                 "unified": f"/api/reports/{analysis_id}/unified",
                 "correlated": f"/api/reports/{analysis_id}/correlated",
                 "aligned_features": f"/api/reports/{analysis_id}/aligned_features",
+                "investigation_report": f"/api/reports/{analysis_id}/investigation_report",
                 "model_evaluation": "/api/model/evaluation",
             },
         }
@@ -204,6 +220,15 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _text(self, status: int, payload: str, content_type: str):
+        data = payload.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_OPTIONS(self):
         self.send_response(204)
         self._cors()
@@ -224,7 +249,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "Report not found"})
                 return
             analysis_id, kind = parts[2], parts[3]
-            if kind not in {"unified", "correlated", "aligned_features"}:
+            if kind not in {"unified", "correlated", "aligned_features", "investigation_report"}:
                 self._json(404, {"error": "Report not found"})
                 return
             directory = RESULTS_ROOT / analysis_id
@@ -232,10 +257,15 @@ class ApiHandler(BaseHTTPRequestHandler):
                 "unified": "*_unified_evidence.json",
                 "correlated": "*_correlated_evidence.json",
                 "aligned_features": "*_ml_features.json",
+                "investigation_report": "*_investigation_report.md",
             }[kind]
             try:
                 report_file = next(directory.glob(pattern))
-                self._json(200, json.loads(report_file.read_text(encoding="utf-8")))
+                report_text = report_file.read_text(encoding="utf-8")
+                if kind == "investigation_report":
+                    self._text(200, report_text, "text/markdown; charset=utf-8")
+                else:
+                    self._json(200, json.loads(report_text))
             except (FileNotFoundError, StopIteration, json.JSONDecodeError):
                 self._json(404, {"error": "Report not found"})
         else:
