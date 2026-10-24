@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0",
+  "report_type": "APK_MALWARE_BASELINE_EVALUATION",
+  "generated_at": "2026-10-23T16:21:55.110987+00:00",
+  "dataset": "D:\\AndroidSecurityEngine\\APK-Malware-Dataset(2025)\\APK-Malware-Dataset(2025).csv",
+  "target": "detected",
+  "target_encoding": {
+    "NO": 0,
+    "YES": 1
+  },
+  "model": {
+    "name": "L2 logistic regression",
+    "implementation": "NumPy batch gradient descent",
+    "iterations": 1200,
+    "learning_rate": 0.08,
+    "l2": 0.01,
+    "class_weight": "balanced",
+    "decision_threshold": 0.5
+  },
+  "split": {
+    "strategy": "reproducible stratified holdout",
+    "seed": 42,
+    "test_fraction": 0.25,
+    "train_rows": 332,
+    "test_rows": 110
+  },
+  "data_audit": {
+    "dataset_rows": 450,
+    "model_feature_count": 505,
+    "excluded_input_columns": [
+      "apk_name",
+      "package",
+      "app_name",
+      "detected",
+      "engine_count",
+      "most_common_name",
+      "avclass_family",
+      "verdict"
+    ],
+    "class_distribution_after_filtering": {
+      "YES": 73,
+      "NO": 369
+    },
+    "rows_with_unknown_target_dropped": 8,
+    "duplicate_feature_vectors_removed": 0,
+    "rows_with_conflicting_duplicate_vectors_removed": 0,
+    "preprocessing": {
+      "numeric_conversion_failures": 0,
+      "missing_cells_before_imputation": 0,
+      "imputation": "Training-set median per feature; fitted before test transformation",
+      "scaling": "Training-set mean and population standard deviation; fitted before test transformation"
+    },
+    "no_identifier_metadata_or_target_columns_used_as_inputs": true
+  },
+  "metrics": {
+    "accuracy": 0.7727272727272727,
+    "precision_yes": 0.3793103448275862,
+    "recall_yes": 0.6111111111111112,
+    "f1_yes": 0.46808510638297873,
+    "balanced_accuracy": 0.7077294685990339,
+    "confusion_matrix_labels": [
+      "NO",
+      "YES"
+    ],
+    "confusion_matrix": [
+      [
+        74,
+        18
+      ],
+      [
+        7,
+        11
+      ]
+    ],
+    "support": {
+      "NO": 92,
+      "YES": 18
+    }
+  },
+  "limitations": [
+    "Evaluation is limited to this small, dataset-specific holdout and does not establish real-world generalization.",
+    "Labels reflect the dataset's detection field and may contain collection or labeling bias.",
+    "This experimental baseline is not integrated into per-APK reports and does not issue a malware verdict."
+  ]
+}
