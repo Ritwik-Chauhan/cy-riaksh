@@ -1,0 +1,324 @@
+{
+  "schema_version": "1.0",
+  "report_type": "APK_MALWARE_RANDOM_FOREST_EVALUATION",
+  "generated_at": "2026-10-23T17:48:39.624952+00:00",
+  "dataset": "D:\\AndroidSecurityEngine\\APK-Malware-Dataset(2025)\\APK-Malware-Dataset(2025).csv",
+  "target": "detected",
+  "target_encoding": {
+    "NO": 0,
+    "YES": 1
+  },
+  "model": {
+    "name": "Random Forest classifier",
+    "implementation": "scikit-learn RandomForestClassifier",
+    "n_estimators": 300,
+    "max_features": "sqrt",
+    "min_samples_leaf": 2,
+    "class_weight": "balanced_subsample",
+    "random_state": 42,
+    "decision_threshold": 0.5,
+    "threshold_policy": "Fixed at 0.5: MALICIOUS is predicted only when its forest score is at least the BENIGN score. Out-of-fold threshold trade-offs are reported separately; the final holdout is kept independent.",
+    "recommended_threshold_by_training_oof_balanced_accuracy": 0.4,
+    "probability_note": "Scores are model outputs and are not calibrated probabilities."
+  },
+  "split": {
+    "strategy": "reproducible stratified holdout; exact duplicate feature vectors collapsed before split",
+    "seed": 42,
+    "test_fraction": 0.25,
+    "train_rows": 331,
+    "test_rows": 111
+  },
+  "data_audit": {
+    "dataset_rows": 450,
+    "rows_with_unknown_target_dropped": 8,
+    "duplicate_feature_vectors_removed": 0,
+    "rows_with_conflicting_duplicate_vectors_removed": 0,
+    "numeric_conversion_failures": 0,
+    "eligible_rows": 442,
+    "model_feature_count": 505,
+    "excluded_input_columns": [
+      "apk_name",
+      "package",
+      "app_name",
+      "detected",
+      "engine_count",
+      "most_common_name",
+      "avclass_family",
+      "verdict"
+    ],
+    "class_distribution_after_filtering": {
+      "NO": 369,
+      "YES": 73
+    },
+    "preprocessing": "Median imputation fitted inside each training pipeline; dataset split preprocessing fit on training partition only.",
+    "no_identifier_metadata_or_target_columns_used_as_inputs": true,
+    "imputer_features_missing_in_training": 0
+  },
+  "metrics": {
+    "accuracy": 0.9009009009009009,
+    "balanced_accuracy": 0.7168458781362007,
+    "error_rate": 0.09909909909909909,
+    "precision_recall_f1_support": {
+      "NO": {
+        "precision": 0.9019607843137255,
+        "recall": 0.989247311827957,
+        "f1": 0.9435897435897436,
+        "support": 93
+      },
+      "YES": {
+        "precision": 0.8888888888888888,
+        "recall": 0.4444444444444444,
+        "f1": 0.5925925925925926,
+        "support": 18
+      }
+    },
+    "confusion_matrix_labels": [
+      "NO",
+      "YES"
+    ],
+    "confusion_matrix": [
+      [
+        92,
+        1
+      ],
+      [
+        10,
+        8
+      ]
+    ],
+    "false_positive_count": 1,
+    "false_negative_count": 10,
+    "false_positive_rate": 0.010752688172043012,
+    "false_negative_rate": 0.5555555555555556,
+    "test_yes_score_range": [
+      0.022155114008080953,
+      0.7464288980927485
+    ]
+  },
+  "threshold_analysis": [
+    {
+      "threshold": 0.1,
+      "accuracy": 0.3063063063063063,
+      "balanced_accuracy": 0.5860215053763441,
+      "malicious_precision": 0.18947368421052632,
+      "malicious_recall": 1.0,
+      "malicious_f1": 0.3185840707964602,
+      "false_positive_count": 77,
+      "false_negative_count": 0,
+      "confusion_matrix": [
+        [
+          16,
+          77
+        ],
+        [
+          0,
+          18
+        ]
+      ]
+    },
+    {
+      "threshold": 0.15,
+      "accuracy": 0.4594594594594595,
+      "balanced_accuracy": 0.6550179211469533,
+      "malicious_precision": 0.2236842105263158,
+      "malicious_recall": 0.9444444444444444,
+      "malicious_f1": 0.3617021276595745,
+      "false_positive_count": 59,
+      "false_negative_count": 1,
+      "confusion_matrix": [
+        [
+          34,
+          59
+        ],
+        [
+          1,
+          17
+        ]
+      ]
+    },
+    {
+      "threshold": 0.2,
+      "accuracy": 0.6666666666666666,
+      "balanced_accuracy": 0.7562724014336917,
+      "malicious_precision": 0.3137254901960784,
+      "malicious_recall": 0.8888888888888888,
+      "malicious_f1": 0.463768115942029,
+      "false_positive_count": 35,
+      "false_negative_count": 2,
+      "confusion_matrix": [
+        [
+          58,
+          35
+        ],
+        [
+          2,
+          16
+        ]
+      ]
+    },
+    {
+      "threshold": 0.25,
+      "accuracy": 0.8018018018018018,
+      "balanced_accuracy": 0.814516129032258,
+      "malicious_precision": 0.4411764705882353,
+      "malicious_recall": 0.8333333333333334,
+      "malicious_f1": 0.5769230769230769,
+      "false_positive_count": 19,
+      "false_negative_count": 3,
+      "confusion_matrix": [
+        [
+          74,
+          19
+        ],
+        [
+          3,
+          15
+        ]
+      ]
+    },
+    {
+      "threshold": 0.3,
+      "accuracy": 0.8018018018018018,
+      "balanced_accuracy": 0.7697132616487455,
+      "malicious_precision": 0.43333333333333335,
+      "malicious_recall": 0.7222222222222222,
+      "malicious_f1": 0.5416666666666666,
+      "false_positive_count": 17,
+      "false_negative_count": 5,
+      "confusion_matrix": [
+        [
+          76,
+          17
+        ],
+        [
+          5,
+          13
+        ]
+      ]
+    },
+    {
+      "threshold": 0.35,
+      "accuracy": 0.8738738738738738,
+      "balanced_accuracy": 0.7679211469534051,
+      "malicious_precision": 0.6111111111111112,
+      "malicious_recall": 0.6111111111111112,
+      "malicious_f1": 0.6111111111111112,
+      "false_positive_count": 7,
+      "false_negative_count": 7,
+      "confusion_matrix": [
+        [
+          86,
+          7
+        ],
+        [
+          7,
+          11
+        ]
+      ]
+    },
+    {
+      "threshold": 0.4,
+      "accuracy": 0.9009009009009009,
+      "balanced_accuracy": 0.7840501792114696,
+      "malicious_precision": 0.7333333333333333,
+      "malicious_recall": 0.6111111111111112,
+      "malicious_f1": 0.6666666666666666,
+      "false_positive_count": 4,
+      "false_negative_count": 7,
+      "confusion_matrix": [
+        [
+          89,
+          4
+        ],
+        [
+          7,
+          11
+        ]
+      ]
+    },
+    {
+      "threshold": 0.5,
+      "accuracy": 0.9009009009009009,
+      "balanced_accuracy": 0.7168458781362007,
+      "malicious_precision": 0.8888888888888888,
+      "malicious_recall": 0.4444444444444444,
+      "malicious_f1": 0.5925925925925926,
+      "false_positive_count": 1,
+      "false_negative_count": 10,
+      "confusion_matrix": [
+        [
+          92,
+          1
+        ],
+        [
+          10,
+          8
+        ]
+      ]
+    }
+  ],
+  "threshold_selection_training_oof": [
+    {
+      "threshold": 0.1,
+      "balanced_accuracy": 0.5904808959156785,
+      "malicious_precision": 0.19771863117870722,
+      "malicious_recall": 0.9454545454545454,
+      "malicious_f1": 0.3270440251572327
+    },
+    {
+      "threshold": 0.15,
+      "balanced_accuracy": 0.6610671936758893,
+      "malicious_precision": 0.2358490566037736,
+      "malicious_recall": 0.9090909090909091,
+      "malicious_f1": 0.37453183520599254
+    },
+    {
+      "threshold": 0.2,
+      "balanced_accuracy": 0.6772068511198946,
+      "malicious_precision": 0.26011560693641617,
+      "malicious_recall": 0.8181818181818182,
+      "malicious_f1": 0.39473684210526316
+    },
+    {
+      "threshold": 0.25,
+      "balanced_accuracy": 0.6806324110671937,
+      "malicious_precision": 0.28888888888888886,
+      "malicious_recall": 0.7090909090909091,
+      "malicious_f1": 0.4105263157894737
+    },
+    {
+      "threshold": 0.3,
+      "balanced_accuracy": 0.6841238471673254,
+      "malicious_precision": 0.3211009174311927,
+      "malicious_recall": 0.6363636363636364,
+      "malicious_f1": 0.4268292682926829
+    },
+    {
+      "threshold": 0.35,
+      "balanced_accuracy": 0.6875823451910408,
+      "malicious_precision": 0.38961038961038963,
+      "malicious_recall": 0.5454545454545454,
+      "malicious_f1": 0.45454545454545453
+    },
+    {
+      "threshold": 0.4,
+      "balanced_accuracy": 0.6910737812911726,
+      "malicious_precision": 0.5098039215686274,
+      "malicious_recall": 0.4727272727272727,
+      "malicious_f1": 0.49056603773584906
+    },
+    {
+      "threshold": 0.5,
+      "balanced_accuracy": 0.6764163372859024,
+      "malicious_precision": 0.7241379310344828,
+      "malicious_recall": 0.38181818181818183,
+      "malicious_f1": 0.5
+    }
+  ],
+  "limitations": [
+    "Evaluation is a single holdout from this small dataset and does not establish real-world generalization.",
+    "Dataset labels and feature collection may contain bias; results depend on how the dataset was built.",
+    "Static APK evidence can differ from dataset feature collection conventions; unsupported values are imputed from training medians for prediction.",
+    "Predicted class and scores are model output, not proof of malware or a calibrated probability."
+  ]
+}
