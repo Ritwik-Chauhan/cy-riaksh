@@ -1194,7 +1194,13 @@ function App() {
                     <li key={name}>
                       <strong>{name}: {issue.status ?? 'incomplete'}</strong>
                       {[...(issue.errors ?? []), ...(issue.warnings ?? [])].map((message, index) => (
-                        <p key={index}>{message}</p>
+                        <p key={index}>
+                          {typeof message === 'string'
+                            ? message
+                            : [message.source_file, message.error ?? message.message]
+                                .filter(Boolean)
+                                .join(': ') || JSON.stringify(message)}
+                        </p>
                       ))}
                     </li>
                   ))}
