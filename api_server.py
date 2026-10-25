@@ -37,11 +37,11 @@ def get_model_bundle():
         return MODEL_CACHE
     with MODEL_LOCK:
         if MODEL_CACHE is None:
-            from src.train_baseline import train_random_forest
+            from src.model_cache import load_or_train_model
 
             if not DEFAULT_DATASET.is_file():
                 raise FileNotFoundError(f"Training dataset is missing: {DEFAULT_DATASET}")
-            MODEL_CACHE = train_random_forest(DEFAULT_DATASET)
+            MODEL_CACHE = load_or_train_model(DEFAULT_DATASET)
             _, _, _, evaluation = MODEL_CACHE
             evaluation_path = PROJECT_ROOT / "reports" / "random_forest_evaluation.json"
             evaluation_path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,11 @@ def _analyse_upload(filename: str, content: bytes):
                 "verdict_basis": verdict["verdict_basis"],
                 "verdict_confidence": verdict["confidence"],
                 "verdict_reasons": verdict["reasons"],
+                "static_heuristics": verdict.get("static_heuristics"),
                 "ml_model_scores": prediction.get("model_scores"),
+                "raw_ml_model_scores": prediction.get("raw_model_scores"),
+                "scores_are_calibrated_probabilities": prediction.get("scores_are_calibrated_probabilities"),
+                "calibration_status": prediction.get("calibration_status"),
                 "decision_threshold": prediction.get("decision_threshold"),
                 "static_risk_score": (report.get("risk_assessment") or {}).get("score"),
                 "static_risk_scale": (report.get("risk_assessment") or {}).get("score_scale"),

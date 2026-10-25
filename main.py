@@ -49,8 +49,9 @@ def main() -> int:
             aligned_path = output_path.with_name(output_path.stem.replace("_unified_evidence", "") + "_unified_evidence_ml_features.json")
             aligned_path.write_text(json.dumps(aligned, indent=2, ensure_ascii=False), encoding="utf-8")
             summary = aligned["alignment_summary"]
-            from src.train_baseline import predict_aligned_features, train_random_forest
-            model, model_features, feature_metadata, evaluation = train_random_forest(args.dataset)
+            from src.train_baseline import predict_aligned_features
+            from src.model_cache import load_or_train_model
+            model, model_features, feature_metadata, evaluation = load_or_train_model(args.dataset)
             threshold = evaluation["model"]["decision_threshold"]
             prediction = predict_aligned_features(model, model_features, feature_metadata, aligned, decision_threshold=threshold)
             prediction["model"] = evaluation["model"]
@@ -83,10 +84,12 @@ def main() -> int:
             label = prediction.get("predicted_label") or prediction.get("status")
             metrics = evaluation["metrics"]
             class_metrics = metrics["precision_recall_f1_support"]["YES"]
-            print(f"ML prediction: {label} (decision threshold {threshold:.2f}; selected using training-only out-of-fold balanced accuracy)")
+            threshold_note = "calibrated-probability cutoff" if prediction.get("scores_are_calibrated_probabilities") else "uncalibrated score cutoff selected using training-only out-of-fold balanced accuracy"
+            print(f"ML prediction: {label} (decision threshold {prediction.get('decision_threshold', threshold):.2f}; {threshold_note})")
             print(f"Final automated verdict: {verdict.get('final_verdict_status', 'NOT_DETERMINED')} ({verdict.get('confidence', 'UNAVAILABLE')} confidence; {verdict.get('verdict_basis')})")
             print(f"Verdict basis: {'; '.join(verdict.get('reasons', [])[:3])}")
-            print(f"Forest scores: malicious={prediction.get('model_scores', {}).get('MALICIOUS', 0):.3f}, benign={prediction.get('model_scores', {}).get('BENIGN', 0):.3f} (not calibrated probabilities)")
+            score_label = "calibrated malware probability" if prediction.get("scores_are_calibrated_probabilities") else "uncalibrated model score"
+            print(f"Model scores ({score_label}): malicious={prediction.get('model_scores', {}).get('MALICIOUS', 0):.3f}, benign={prediction.get('model_scores', {}).get('BENIGN', 0):.3f}")
             print(f"Features: {prediction['feature_coverage']['known']}/{prediction['feature_coverage']['total']} extracted; {prediction['feature_coverage']['imputed']} median-imputed")
             print(f"Holdout: accuracy={metrics['accuracy']:.1%}, balanced_accuracy={metrics['balanced_accuracy']:.1%}, malware_recall={class_metrics['recall']:.1%}, error_rate={metrics['error_rate']:.1%}")
             print(f"Confusion matrix (actual rows NO, YES; predicted columns NO, YES): {metrics['confusion_matrix']}")

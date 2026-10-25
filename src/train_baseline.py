@@ -31,13 +31,37 @@ def _read_training_data(dataset_path: Path, target: str = "detected"):
     if target in features or FORBIDDEN_FEATURES.intersection(features):
         raise ValueError("Identifier, metadata, or target leakage detected in model features.")
 
-    frame = pd.read_csv(dataset_path, usecols=features + [target], low_memory=False)
+    usecols = features + [target] + (["verdict"] if "verdict" in columns else [])
+    frame = pd.read_csv(dataset_path, usecols=usecols, low_memory=False)
     raw_rows = len(frame)
     labels = frame[target].astype("string").str.strip().str.upper()
     accepted = labels.isin({"YES", "NO"})
     dropped_unknown = int((~accepted).sum())
     frame = frame.loc[accepted].copy()
     frame[target] = labels.loc[accepted]
+
+    # "No AV detection" is not equivalent to a verified benign label. In this
+    # bundled dataset, many NO rows carry a separate heuristic warning. Keep
+    # only NO rows whose verdict explicitly says no obvious attack pattern;
+    # exclude ambiguous negatives instead of silently teaching them as clean.
+    # The verdict field is used only for curation and is never a model input.
+    ambiguous_negative = pd.Series(False, index=frame.index)
+    if "verdict" in columns:
+        verdicts = frame["verdict"]
+        verdicts = verdicts.reindex(frame.index).astype("string").fillna("").str.casefold()
+        negative = frame[target].eq("NO")
+        suspicious_negative = verdicts.str.contains(
+            r"heuristic:\s*possible|suspicious behavioral indicators",
+            regex=True,
+            na=False,
+        )
+        explicit_low_signal_negative = verdicts.str.contains(
+            "no obvious attack pattern", regex=False, na=False
+        )
+        ambiguous_negative = negative & suspicious_negative & ~explicit_low_signal_negative
+        frame = frame.loc[~ambiguous_negative].copy()
+    if "verdict" in frame.columns:
+        frame = frame.drop(columns="verdict")
 
     numeric = frame[features].apply(pd.to_numeric, errors="coerce")
     conversion_failures = int((numeric.isna() & frame[features].notna()).sum().sum())
@@ -58,6 +82,8 @@ def _read_training_data(dataset_path: Path, target: str = "detected"):
     return frame, features, metadata, {
         "dataset_rows": raw_rows,
         "rows_with_unknown_target_dropped": dropped_unknown,
+        "ambiguous_NO_rows_excluded_from_training": int(ambiguous_negative.sum()),
+        "negative_label_policy": "NO rows with heuristic possible-malware or suspicious-behavior verdict text are excluded; remaining NO rows are still not independently verified benign samples.",
         "duplicate_feature_vectors_removed": duplicate_rows,
         "rows_with_conflicting_duplicate_vectors_removed": conflicting_rows,
         "numeric_conversion_failures": conversion_failures,
@@ -174,7 +200,7 @@ def train_random_forest(dataset_path: Path, *, target: str = "detected", seed: i
     audit.update({
         "eligible_rows": int(len(frame)),
         "model_feature_count": len(features),
-        "excluded_input_columns": [column for column in read_csv_header_and_metadata(dataset_path)[0] if column not in features],
+        "excluded_input_columns": [column for column in metadata if column not in features],
         "class_distribution_after_filtering": {"NO": int((y == 0).sum()), "YES": int((y == 1).sum())},
         "preprocessing": "Median imputation fitted inside each training pipeline; dataset split preprocessing fit on training partition only.",
         "no_identifier_metadata_or_target_columns_used_as_inputs": True,
@@ -248,9 +274,35 @@ def predict_aligned_features(model, features, metadata, aligned_payload, *, mini
     vector = pd.DataFrame([{name: pd.to_numeric(pd.Series([row[name]]), errors="coerce").iloc[0] if row[name] is not None else np.nan for name in features}], columns=features, dtype=np.float64)
     probabilities = model.predict_proba(vector)[0]
     classes = list(model.classes_)
-    score_no = float(probabilities[classes.index(0)])
-    score_yes = float(probabilities[classes.index(1)])
-    predicted = int(score_yes >= decision_threshold)
+    raw_score_no = float(probabilities[classes.index(0)])
+    raw_score_yes = float(probabilities[classes.index(1)])
+    score_no, score_yes = raw_score_no, raw_score_yes
+    effective_threshold = decision_threshold
+    calibrated = False
+    calibration_status = "NOT_AVAILABLE"
+    calibrator = None
+    calibration_path = Path(__file__).resolve().parent.parent / "reports" / "model_cache" / "malware_score_calibrator.joblib"
+    model_fingerprint = getattr(model, "training_fingerprint_", None)
+    if calibration_path.is_file() and model_fingerprint:
+        try:
+            import joblib
+            artifact = joblib.load(calibration_path)
+            evaluation = artifact.get("evaluation", {})
+            if artifact.get("model_fingerprint") != model_fingerprint:
+                calibration_status = "STALE_MODEL_FINGERPRINT"
+            elif not evaluation.get("passed_calibration_check"):
+                calibration_status = "CALIBRATION_CHECK_FAILED"
+            else:
+                calibrator = artifact["calibrator"]
+                score_yes = float(calibrator.predict_proba(pd.DataFrame({"model_score_malicious": [raw_score_yes]}))[0][1])
+                score_no = 1.0 - score_yes
+                effective_threshold = 0.5
+                calibrated = True
+                calibration_status = "APPLIED"
+        except Exception:
+            # A broken optional artifact must not take down APK analysis.
+            calibration_status = "ARTIFACT_UNREADABLE"
+    predicted = int(score_yes >= effective_threshold)
     classifier = model.named_steps["classifier"]
     importance = classifier.feature_importances_
 
@@ -267,6 +319,8 @@ def predict_aligned_features(model, features, metadata, aligned_payload, *, mini
         counterfactual.loc[0, name] = model.feature_medians_.get(name, 0.0)
         counterfactual_scores = model.predict_proba(counterfactual)[0]
         median_score = float(counterfactual_scores[classes.index(1)])
+        if calibrator is not None:
+            median_score = float(calibrator.predict_proba(pd.DataFrame({"model_score_malicious": [median_score]}))[0][1])
         entry = metadata.get(name, {})
         description = str(entry.get("description", "")).strip()
         reasons.append({
@@ -277,7 +331,7 @@ def predict_aligned_features(model, features, metadata, aligned_payload, *, mini
             "comparison_value": model.feature_medians_.get(name, 0.0),
             "dataset_feature_description": description or None,
             "global_model_importance": round(float(importance[idx]), 6),
-            "importance_explanation": "Change in the forest's malicious-class score after replacing this feature with its training-set median. Correlated inputs mean this is not causal and individual changes do not add up to the prediction.",
+            "importance_explanation": "Change in the model's malicious-class score after replacing this feature with its training-set median. Correlated inputs mean this is not causal and individual changes do not add up to the prediction.",
         })
     reasons.sort(key=lambda item: abs(item["malicious_score_change_vs_training_median"]), reverse=True)
     reasons = reasons[:8]
@@ -286,8 +340,11 @@ def predict_aligned_features(model, features, metadata, aligned_payload, *, mini
         "predicted_label": "MALICIOUS" if predicted == 1 else "BENIGN",
         "dataset_target": "detected=YES" if predicted == 1 else "detected=NO",
         "model_scores": {"MALICIOUS": score_yes, "BENIGN": score_no},
-        "decision_threshold": decision_threshold,
-        "scores_are_calibrated_probabilities": False,
+        "raw_model_scores": {"MALICIOUS": raw_score_yes, "BENIGN": raw_score_no},
+        "model_fingerprint": model_fingerprint,
+        "decision_threshold": effective_threshold,
+        "scores_are_calibrated_probabilities": calibrated,
+        "calibration_status": calibration_status,
         "feature_coverage": {"known": len(known), "total": len(features), "fraction": coverage, "imputed": len(missing)},
         "reliability": {
             "coverage_level": "HIGH" if coverage >= 0.80 else "LIMITED" if coverage >= 0.50 else "LOW",

@@ -47,6 +47,24 @@ The preparation excludes rows with missing or unsupported labels, and removes al
 
 This dataset is **kept separate**: it is not appended to `APK-Malware-Dataset(2025).csv`, is not used to train or alter the production model, and does not participate in live APK verdicts. Use it for separate benchmarking or later, carefully validated experiments. It is an imbalanced, preprocessed feature dataset—not a collection of APK files—and its rows do not provide APK hashes or family/time splits. Results on it alone should not be presented as proof that the production model is reliable on new-world APKs. The UCI dataset is distributed under CC BY 4.0; retain attribution if redistributing derived data.
 
+## Probability calibration
+
+The bundled training set currently leaves only 97 eligible unique examples (73 `YES`, 24 `NO`) after excluding ambiguous negatives and duplicates. The remaining `NO` examples are not independently verified benign APKs. This is not enough evidence to claim reliable probability calibration, so the project does not create a calibrator from the bundled set. The TUANDROMD subset is also unsuitable for calibrating this production model because it has a different feature schema and contains preprocessed rows rather than APKs scored by this exact model.
+
+To calibrate later, collect independently labeled APKs that were not used to train the production model, run them through the same frozen model, and create a CSV with these columns:
+
+```text
+apk_sha256,label,model_score_malicious,split,model_fingerprint
+```
+
+Use `MALICIOUS`/`BENIGN` labels (or `YES`/`NO`), the raw `ml_classification.raw_model_scores.MALICIOUS` value, the `model_fingerprint` returned in the analysis, and a preassigned `calibration` or `test` split. Keep APK hashes unique and, where possible, separate app families and collection dates across splits. The script enforces at least 50 examples of each class in **each** split (a minimum floor, not a guarantee of statistical adequacy). It fits sigmoid calibration on the calibration split and compares Brier score and expected calibration error on the independent test split. It saves an artifact only if both checks improve or hold as required:
+
+```powershell
+.\venv\Scripts\python.exe src\calibrate_model_scores.py .\reports\labeled_model_scores.csv --output-dir .\reports\model_cache
+```
+
+If the artifact passes and its model fingerprint matches the currently loaded model, CLI/API analysis uses calibrated scores and a 0.50 probability cutoff; otherwise it keeps the existing uncalibrated score and threshold. Restart the backend after creating an artifact so it loads the current model bundle. Calibration can improve score reliability; it cannot improve malware recall, fix missing feature coverage, validate uncertain labels, or prove future APKs are safe. Do not use the 0.155 raw-score threshold as a probability cutoff.
+
 From the project root (`D:\AndroidSecurityEngine`):
 
 ```powershell
