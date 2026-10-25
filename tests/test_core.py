@@ -19,9 +19,11 @@ from api_server import _extract_upload, _safe_filename
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DATASET_PATH = ROOT / "APK-Malware-Dataset(2025)" / "APK-Malware-Dataset(2025).csv"
 
 
 class ApkValidationTests(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "ApiDemos-debug.apk").is_file(), "Optional sample APK is not included in a clean checkout.")
     def test_existing_sample_is_a_readable_apk_archive(self):
         result = validate_apk(ROOT / "ApiDemos-debug.apk")
         self.assertTrue(result["is_valid_apk_archive"])
@@ -69,10 +71,11 @@ class ApkValidationTests(unittest.TestCase):
         self.assertIn("example.org", safe)
 
 
+@unittest.skipUnless(DATASET_PATH.is_file(), "Optional training dataset is not included in a clean checkout.")
 class DatasetAlignmentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dataset = ROOT / "APK-Malware-Dataset(2025)" / "APK-Malware-Dataset(2025).csv"
+        cls.dataset = DATASET_PATH
         cls.columns, cls.metadata = read_csv_header_and_metadata(cls.dataset)
 
     def test_dataset_model_schema_is_exact_and_leakage_safe(self):
@@ -143,11 +146,12 @@ class RiskAssessmentTests(unittest.TestCase):
         self.assertEqual(result["category"], "MEDIUM")
 
 
+@unittest.skipUnless(DATASET_PATH.is_file(), "Optional training dataset is not included in a clean checkout.")
 class RandomForestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.model, cls.features, cls.metadata, cls.evaluation = train_random_forest(
-            ROOT / "APK-Malware-Dataset(2025)" / "APK-Malware-Dataset(2025).csv"
+            DATASET_PATH
         )
 
     def test_random_forest_holdout_report_has_metrics_and_no_leakage(self):
