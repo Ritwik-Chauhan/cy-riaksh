@@ -298,6 +298,18 @@ h1 {
   cursor: wait;
 }
 
+.processing-time {
+  margin: 10px 0 0;
+  color: #aeb9d0;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.processing-time strong {
+  color: #e8edf8;
+}
+
 .privacy-note,
 .muted {
   margin: 15px 0 0;

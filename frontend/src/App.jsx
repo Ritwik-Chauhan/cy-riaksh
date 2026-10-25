@@ -5,6 +5,10 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8765'
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 const STORAGE_KEY = 'sentinel_last_analysis_id'
 
+function formatProcessingDuration(milliseconds) {
+  return `${(milliseconds / 1000).toFixed(1)} s`
+}
+
 function safeGetStoredId() {
   try {
     return localStorage.getItem(STORAGE_KEY) || ''
@@ -285,9 +289,24 @@ function App() {
   const [compareIds, setCompareIds] = useState([])
   const [comparison, setComparison] = useState(null)
   const [comparisonLoading, setComparisonLoading] = useState(false)
+  const [elapsedMs, setElapsedMs] = useState(0)
 
   const fileInputRef = useRef(null)
   const resultsRef = useRef(null)
+  const uploadStartedAtRef = useRef(null)
+
+  useEffect(() => {
+    if (!loading || uploadStartedAtRef.current === null) return undefined
+
+    const updateElapsed = () => {
+      const startedAt = uploadStartedAtRef.current
+      if (startedAt !== null) setElapsedMs(performance.now() - startedAt)
+    }
+
+    updateElapsed()
+    const intervalId = window.setInterval(updateElapsed, 100)
+    return () => window.clearInterval(intervalId)
+  }, [loading])
 
   const metadata = getMetadata(result)
   const findings = getFindings(result)
@@ -463,6 +482,8 @@ function App() {
       return
     }
 
+    uploadStartedAtRef.current = performance.now()
+    setElapsedMs(0)
     setLoading(true)
     setError('')
     setReportMessage('')
@@ -479,6 +500,9 @@ function App() {
       })
 
       const data = await response.json()
+      setElapsedMs(performance.now() - uploadStartedAtRef.current)
+      uploadStartedAtRef.current = null
+      setLoading(false)
 
       if (!response.ok) {
         throw new Error(
@@ -526,6 +550,10 @@ function App() {
           : err.message
       )
     } finally {
+      if (uploadStartedAtRef.current !== null) {
+        setElapsedMs(performance.now() - uploadStartedAtRef.current)
+        uploadStartedAtRef.current = null
+      }
       setLoading(false)
     }
   }
@@ -904,6 +932,12 @@ function App() {
             >
               {loading ? 'Processing APK...' : 'Upload & Analyze APK →'}
             </button>
+            {(loading || elapsedMs > 0) && (
+              <p className="processing-time" role="status" aria-live="polite">
+                {loading ? 'Processing time' : 'Completed in'}{' '}
+                <strong>{formatProcessingDuration(elapsedMs)}</strong>
+              </p>
+            )}
           </form>
 
           <p className="privacy-note">
