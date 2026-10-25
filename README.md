@@ -43,6 +43,8 @@ const result = await response.json();
 |---|---|
 | `GET /api/health` | Backend readiness and upload size limit |
 | `POST /api/analyze` | Analyze an APK upload and return a frontend-ready JSON response |
+| `GET /api/analyses` | List completed analyses saved on this backend |
+| `GET /api/analyses/{analysis_id}` | Retrieve a saved frontend-ready analysis response |
 | `GET /api/model/evaluation` | Holdout metrics and threshold analysis |
 | `GET /api/reports/{analysis_id}/unified` | Full evidence report JSON |
 | `GET /api/reports/{analysis_id}/correlated` | Correlated findings, risk, and ATT&CK references JSON |
@@ -65,9 +67,27 @@ The upload response includes these primary fields:
 
 Use the `reports` paths returned by the upload response. Do not read files directly from `reports/api_results`; those paths are server storage. The backend binds to localhost by default. Set `ANDROID_SECURITY_CORS_ORIGINS` to comma-separated frontend origins and `ANDROID_SECURITY_MAX_UPLOAD_BYTES` to change configured browser origins and upload size.
 
-## Frontend handoff: files to use
+## Run the integrated frontend
 
-There is no frontend source in this repository. The frontend should use the API contract above; these are the backend files that define its data and behavior:
+The React/Vite frontend is in `frontend/`. Use two PowerShell terminals from the repository root. Start the backend in the first:
+
+```powershell
+.\venv\Scripts\python.exe api_server.py
+```
+
+In the second, install the frontend dependencies and start Vite:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite (normally `http://localhost:5173`). The frontend calls the backend at `http://127.0.0.1:8765` by default. To change that, create `frontend/.env.local` with `VITE_API_BASE_URL=http://127.0.0.1:8765`, then restart Vite. `.env.local`, `node_modules/`, and generated builds are ignored by Git.
+
+New results and analysis history are saved beneath `reports/api_results/` on the backend. The history list is therefore specific to the machine running the API; it is not a shared database. The frontend accepts APK files up to the backend's default 100 MB limit.
+
+The frontend reads the API contract above; these files define its response fields and analysis behavior:
 
 | File | What it defines for the frontend |
 |---|---|
@@ -88,6 +108,8 @@ There is no frontend source in this repository. The frontend should use the API 
 | `src/mitre_attack_mapper.py` | ATT&CK Mobile mapping schema and static-evidence caveats |
 | `src/investigation_report.py` | Downloadable Markdown report structure |
 | `reports/random_forest_evaluation.json` | Current holdout metrics for the model-performance panel |
+
+The UI presents `assessment.final_verdict`, its basis, confidence, and reasons. It also shows static review-priority information separately. Do not label forest scores as probabilities, display missing aligned features as zero, or call an automated verdict a human analyst decision.
 
 The UI should display `NOT_DETERMINED` and analyzer coverage as first-class states. Do not label forest scores as probabilities, display missing aligned features as zero, or call the automated verdict a human analyst decision.
 

@@ -7,6 +7,7 @@ import re
 import threading
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -146,8 +147,10 @@ def _analyse_upload(filename: str, content: bytes):
             for name, item in report.get("analyzers", {}).items()
             if item.get("status") != "COMPLETED"
         }
-        return {
+        permission_data = (report.get("analyzers", {}).get("permissions", {}).get("data") or {})
+        payload = {
             "analysis_id": analysis_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "status": "COMPLETED_WITH_WARNINGS" if analyzer_issues else "COMPLETED",
             "apk": {
                 "file_name": filename,
@@ -175,6 +178,8 @@ def _analyse_upload(filename: str, content: bytes):
             },
             "ml_classification": prediction,
             "risk_assessment": report.get("risk_assessment"),
+            "permission_analysis": permission_data,
+            "permissions": permission_data.get("permission_findings", []),
             "mitre_attack_mapping": report.get("mitre_attack_mapping", {}),
             "native_libraries": (report.get("analyzers", {}).get("native_libraries", {}).get("data") or {}),
             "packer_analysis": (report.get("analyzers", {}).get("packer_indicators", {}).get("data") or {}),
@@ -195,6 +200,10 @@ def _analyse_upload(filename: str, content: bytes):
                 "model_evaluation": "/api/model/evaluation",
             },
         }
+        (report_dir / "frontend_result.json").write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        return payload
     finally:
         uploaded.unlink(missing_ok=True)
 
@@ -235,16 +244,46 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.rstrip("/") == "/api/health":
+        request_path = self.path.split("?", 1)[0].rstrip("/")
+        if request_path == "/api/health":
             self._json(200, {"status": "ok", "service": "android-static-analysis", "upload_limit_bytes": MAX_UPLOAD_BYTES})
-        elif self.path.rstrip("/") == "/api/model/evaluation":
+        elif request_path == "/api/model/evaluation":
             evaluation_path = PROJECT_ROOT / "reports" / "random_forest_evaluation.json"
             try:
                 self._json(200, json.loads(evaluation_path.read_text(encoding="utf-8")))
             except FileNotFoundError:
                 self._json(503, {"error": "Model evaluation is not available until the first analysis request."})
-        elif self.path.startswith("/api/reports/"):
-            parts = self.path.strip("/").split("/")
+        elif request_path == "/api/analyses":
+            records = []
+            if RESULTS_ROOT.is_dir():
+                for directory in RESULTS_ROOT.iterdir():
+                    saved = directory / "frontend_result.json"
+                    if not directory.is_dir() or not saved.is_file():
+                        continue
+                    try:
+                        item = json.loads(saved.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    records.append({
+                        "analysis_id": item.get("analysis_id", directory.name),
+                        "filename": (item.get("apk") or {}).get("file_name", "APK analysis"),
+                        "status": item.get("status", "UNKNOWN"),
+                        "created_at": item.get("created_at"),
+                    })
+            records.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+            self._json(200, records)
+        elif request_path.startswith("/api/analyses/"):
+            analysis_id = request_path.rsplit("/", 1)[-1]
+            if not re.fullmatch(r"[a-f0-9]{32}", analysis_id):
+                self._json(404, {"error": "Analysis not found"})
+                return
+            saved = RESULTS_ROOT / analysis_id / "frontend_result.json"
+            try:
+                self._json(200, json.loads(saved.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                self._json(404, {"error": "Analysis not found"})
+        elif request_path.startswith("/api/reports/"):
+            parts = request_path.strip("/").split("/")
             if len(parts) != 4 or not re.fullmatch(r"[a-f0-9]{32}", parts[2]):
                 self._json(404, {"error": "Report not found"})
                 return
@@ -272,7 +311,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "Not found"})
 
     def do_POST(self):
-        if self.path.rstrip("/") != "/api/analyze":
+        if self.path.split("?", 1)[0].rstrip("/") != "/api/analyze":
             self._json(404, {"error": "Not found"})
             return
         try:
