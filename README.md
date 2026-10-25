@@ -1,81 +1,100 @@
-# Android APK Static Analysis Engine
+# Android APK Security Analyzer
 
-This backend extracts static evidence from Android APK files, correlates findings, and optionally predicts the dataset's `detected` label with a Random Forest. APKs are not executed and no extracted endpoint is contacted. Static capability matches, model scores, and the review-priority score are indicators for human review, not proof of malicious behavior.
+A local tool that inspects Android APK files, combines a machine-learning (ML) model with static security rules, and returns an evidence report. It does not run the APK. Its verdict is an automated screening result, not a guarantee that an app is safe or malicious.
 
-## Run one APK analysis
+## What happens to an uploaded APK
 
-From the project directory, use the existing Windows virtual environment:
+1. The backend checks and parses the APK, then extracts metadata, manifest permissions/components, DEX API references and strings, signing information, native libraries, and other static indicators.
+2. Individual analyzers report their findings and whether they completed, had warnings, or failed. Missing data is shown as unavailable; it is not silently treated as a clean result.
+3. The ML feature aligner maps extracted observations to the model's training features and reports coverage. Unsupported inputs are median-imputed by the model pipeline; low coverage lowers confidence.
+4. A Random Forest returns a predicted class and model scores. These scores are **not calibrated probabilities**.
+5. Static heuristics independently score selected permission, API, and secret-like evidence for review. The heuristic score is also **not a malware probability**.
+6. The final binary verdict requires both checks to agree. If they disagree or evidence is incomplete, the result is `NOT_DETERMINED` and includes reasons.
+7. The backend saves JSON evidence and a readable Markdown investigation report. The frontend continues to receive the same main response fields and report links.
+
+## Combined verdict policy
+
+| ML result | Static heuristic result | Final result |
+|---|---|---|
+| `MALICIOUS` | `SUSPICIOUS` (HIGH or CRITICAL static review score) | `MALICIOUS` |
+| `BENIGN` | `LOW_SUSPICION` (LOW static review score) | `BENIGN` |
+| Any disagreement, MEDIUM heuristic score, or unavailable check | — | `NOT_DETERMINED` |
+
+A `BENIGN` result means both automated checks agreed under this project's rules. It does not prove the APK is harmless. A `MALICIOUS` result is a strong screening flag, not proof of intent or runtime behavior. Read the reasons and analyzer coverage for every result. The static-risk score and ML scores remain separately available in the report.
+
+## Requirements
+
+- Windows PowerShell (commands below use the project's existing `venv`).
+- Python dependencies from `requirements.txt` installed in that environment.
+- Node.js and npm only if you want to run the React frontend.
+- The bundled dataset and its feature metadata for ML predictions.
+
+## Separate TUANDROMD benchmark subset
+
+The repository includes the UCI [TUANDROMD dataset](https://archive.ics.uci.edu/dataset/855/tuandromd) as a separate external benchmark source. TUANDROMD has 4,465 preprocessed rows and 241 input features. This project prepares a project-specific subset containing only the **84 canonical Android permission features** that can be matched exactly to the existing `Permission / Feature Vector` feature group. Ambiguous suffix-only matches, API-presence features, and unrelated UCI columns are left out because they do not map reliably to this project's current feature schema.
+
+The prepared files are:
+
+- `APK-Malware-Dataset(2025)/TUANDROMD-project-permission-subset.csv` — 4,329 retained rows, 84 mapped features, a `Label` column (`malware` or `goodware`), and `source_row` for traceability to the source CSV row.
+- `APK-Malware-Dataset(2025)/TUANDROMD-project-permission-subset.metadata.json` — source, license, selected features, label counts, and filtering details.
+- `APK-Malware-Dataset(2025)/tuandromd_uci.zip` — the original downloaded UCI archive.
+
+The preparation excludes rows with missing or unsupported labels, and removes all rows in projected-feature groups that have conflicting labels. Recreate the subset from the project root with:
 
 ```powershell
-.\venv\Scripts\python.exe main.py .\ApiDemos-debug.apk
+.\venv\Scripts\python.exe src\prepare_tuandromd_project_subset.py
 ```
 
-Pass another APK path to analyze a different file. Optional flags:
+This dataset is **kept separate**: it is not appended to `APK-Malware-Dataset(2025).csv`, is not used to train or alter the production model, and does not participate in live APK verdicts. Use it for separate benchmarking or later, carefully validated experiments. It is an imbalanced, preprocessed feature dataset—not a collection of APK files—and its rows do not provide APK hashes or family/time splits. Results on it alone should not be presented as proof that the production model is reliable on new-world APKs. The UCI dataset is distributed under CC BY 4.0; retain attribution if redistributing derived data.
+
+From the project root (`D:\AndroidSecurityEngine`):
+
+```powershell
+.\venv\Scripts\Activate.ps1
+```
+
+If the virtual environment has not been created yet:
+
+```powershell
+py -3.10 -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## Run analysis from the terminal
+
+Analyze an APK and write reports under `reports/`:
+
+```powershell
+.\venv\Scripts\python.exe main.py "D:\path\to\sample.apk"
+```
+
+Choose an output JSON path:
 
 ```powershell
 .\venv\Scripts\python.exe main.py "D:\path\to\sample.apk" --output .\reports\sample_unified_evidence.json
+```
+
+Skip ML alignment (static analyzers still run):
+
+```powershell
 .\venv\Scripts\python.exe main.py "D:\path\to\sample.apk" --no-ml-align
 ```
 
-The pipeline writes unified evidence, correlated findings, aligned ML features, model evaluation, and a readable Markdown investigation report under `reports/`. The response preserves analyzer coverage and failure details so missing evidence is visible.
+The terminal prints the final automated verdict, the model's separate scores, key reasons, coverage, and report paths. `NOT_DETERMINED` is an intentional outcome when the two checks do not corroborate one another.
 
-## Start the API backend
+## Run the backend and frontend
 
-```powershell
-.\venv\Scripts\python.exe api_server.py
-```
+Open two PowerShell terminals at the project root.
 
-The service listens on `http://127.0.0.1:8765` by default. Upload an APK using `multipart/form-data` field `file` to `POST /api/analyze`:
-
-```javascript
-const form = new FormData();
-form.append("file", apkFile);
-const response = await fetch("http://127.0.0.1:8765/api/analyze", {
-  method: "POST",
-  body: form,
-});
-const result = await response.json();
-```
-
-### API routes
-
-| Route | Purpose |
-|---|---|
-| `GET /api/health` | Backend readiness and upload size limit |
-| `POST /api/analyze` | Analyze an APK upload and return a frontend-ready JSON response |
-| `GET /api/analyses` | List completed analyses saved on this backend |
-| `GET /api/analyses/{analysis_id}` | Retrieve a saved frontend-ready analysis response |
-| `GET /api/model/evaluation` | Holdout metrics and threshold analysis |
-| `GET /api/reports/{analysis_id}/unified` | Full evidence report JSON |
-| `GET /api/reports/{analysis_id}/correlated` | Correlated findings, risk, and ATT&CK references JSON |
-| `GET /api/reports/{analysis_id}/aligned_features` | Dataset-aligned feature values and availability states |
-| `GET /api/reports/{analysis_id}/investigation_report` | Readable Markdown investigation report |
-
-The upload response includes these primary fields:
-
-- `apk`: original filename, package/version/SDK details, file size, and MD5/SHA-1/SHA-256 hashes.
-- `assessment`: final automated verdict, basis, confidence grade, reasons, model scores, decision threshold, and static risk summary.
-- `ml_classification`: prediction, uncalibrated forest scores, explanations, missing features, model metrics, and feature coverage.
-- `risk_assessment`: bounded review-priority score, category, evidence contributors, and interpretation.
-- `native_libraries`: `.so` inventory, ABI, ELF metadata, SHA-256, and printable-string indicators.
-- `packer_analysis`: known packer marker strings/paths and dynamic-loading API markers, with low-confidence limitations.
-- `mitre_attack_mapping`: potentially relevant ATT&CK Mobile techniques with source evidence and caveats.
-- `aligned_features`: features, per-feature status, and alignment summary. A null feature means unavailable, not zero.
-- `analyzer_coverage` and `analyzer_issues`: completed, warning, failed, skipped, and not-performed analysis stages.
-- `correlated_findings`: grouped permission, manifest, API, native, network, IOC, and signing evidence.
-- `reports`: route paths for downloading each detailed report.
-
-Use the `reports` paths returned by the upload response. Do not read files directly from `reports/api_results`; those paths are server storage. The backend binds to localhost by default. Set `ANDROID_SECURITY_CORS_ORIGINS` to comma-separated frontend origins and `ANDROID_SECURITY_MAX_UPLOAD_BYTES` to change configured browser origins and upload size.
-
-## Run the integrated frontend
-
-The React/Vite frontend is in `frontend/`. Use two PowerShell terminals from the repository root. Start the backend in the first:
+**Terminal 1 — backend API:**
 
 ```powershell
 .\venv\Scripts\python.exe api_server.py
 ```
 
-In the second, install the frontend dependencies and start Vite:
+The API listens at `http://127.0.0.1:8765` by default.
+
+**Terminal 2 — React/Vite frontend:**
 
 ```powershell
 cd frontend
@@ -83,60 +102,79 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite (normally `http://localhost:5173`). The frontend calls the backend at `http://127.0.0.1:8765` by default. To change that, create `frontend/.env.local` with `VITE_API_BASE_URL=http://127.0.0.1:8765`, then restart Vite. `.env.local`, `node_modules/`, and generated builds are ignored by Git.
+Open the local URL printed by Vite, usually `http://localhost:5173`. The frontend uses `http://127.0.0.1:8765` as its API by default. To override it, create `frontend/.env.local` containing:
 
-New results and analysis history are saved beneath `reports/api_results/` on the backend. The history list is therefore specific to the machine running the API; it is not a shared database. The frontend accepts APK files up to the backend's default 100 MB limit.
+```text
+VITE_API_BASE_URL=http://127.0.0.1:8765
+```
 
-The frontend reads the API contract above; these files define its response fields and analysis behavior:
+Restart Vite after changing this setting. The backend binds to localhost by default. Configure `ANDROID_SECURITY_CORS_ORIGINS` if the frontend runs from another origin, and `ANDROID_SECURITY_MAX_UPLOAD_BYTES` to change the upload limit (default 100 MB).
 
-| File | What it defines for the frontend |
+## API and reports
+
+| Endpoint | Purpose |
 |---|---|
-| `api_server.py` | Upload request, response JSON, CORS, error responses, and report download routes |
-| `src/verdict.py` | `assessment.final_verdict`, verdict basis, confidence grade, and human-readable reasons |
-| `src/train_baseline.py` | ML prediction/status, score semantics, threshold, feature coverage, explanations, holdout and cross-validation metrics |
-| `src/ml_feature_aligner.py` | Dataset feature order, feature values, `AVAILABLE`/`PARTIAL`/`UNAVAILABLE` states, and null handling |
-| `src/static_indicator_analyzer.py` | Suspicious API references with caller signature and DEX instruction context |
-| `src/analyzers/hardcoded_data_analyzer.py` | Redacted secret candidates with DEX string-to-caller method cross-references |
-| `src/analyzers/certificate_analyzer.py` | Signer certificate details and scheme-aware APK signature verification status |
-| `src/permission_analyzer.py` | Target-SDK-specific protection levels and separate heuristic review indicators |
-| `src/risk_assessor.py` | Static review-priority score, scale, categories, evidence contributors, and caveats |
-| `src/report_generator.py` | Unified evidence schema, analyzer coverage, and normalized findings |
-| `src/evidence_correlator.py` | Correlated finding groups and correlation summary |
-| `src/analyzers/` | Individual analyzer output schemas and their warnings/limitations |
-| `src/analyzers/native_library_analyzer.py` | Native `.so` inventory and static printable-string matches |
-| `src/analyzers/packer_analyzer.py` | Known packer and dynamic-code-loading string markers |
-| `src/mitre_attack_mapper.py` | ATT&CK Mobile mapping schema and static-evidence caveats |
-| `src/investigation_report.py` | Downloadable Markdown report structure |
-| `reports/random_forest_evaluation.json` | Current holdout metrics for the model-performance panel |
+| `GET /api/health` | Backend readiness and upload-size limit |
+| `POST /api/analyze` | Analyze an APK sent as multipart field `file` |
+| `GET /api/analyses` | List analyses saved on this backend |
+| `GET /api/analyses/{analysis_id}` | Retrieve a saved analysis response |
+| `GET /api/model/evaluation` | Training/holdout evaluation information |
+| `GET /api/reports/{analysis_id}/unified` | Full unified evidence JSON |
+| `GET /api/reports/{analysis_id}/correlated` | Correlated evidence and static-risk information |
+| `GET /api/reports/{analysis_id}/aligned_features` | Model-aligned features and availability states |
+| `GET /api/reports/{analysis_id}/investigation_report` | Readable Markdown investigation report |
 
-The UI presents `assessment.final_verdict`, its basis, confidence, and reasons. It also shows static review-priority information separately. Do not label forest scores as probabilities, display missing aligned features as zero, or call an automated verdict a human analyst decision.
+The upload response retains its established frontend fields: `assessment`, `ml_classification`, `risk_assessment`, `apk`, `analyzer_coverage`, `analyzer_issues`, `correlated_findings`, and `reports`. `assessment.final_verdict` still carries the final status. The verdict also includes the ML result, basis, confidence, reasons, static heuristic result, model scores, and static-risk category. Existing report routes and report formats remain available.
 
-The UI should display `NOT_DETERMINED` and analyzer coverage as first-class states. Do not label forest scores as probabilities, display missing aligned features as zero, or call the automated verdict a human analyst decision.
+Analysis history is stored on the backend machine under `reports/api_results/`; it is not shared across machines. Use the report URLs returned by the API rather than relying on server filesystem paths.
 
-## Current analysis coverage
+## Model and dataset limitations
 
-The static pipeline now reports APK details and file hashes; manifest components, exported declarations, intent-filter data, accessibility/device-admin/overlay/cleartext/debuggable observations; target-SDK-specific Android permission protection levels from AOSP permission definitions bundled with Androguard, with custom/unknown permissions preserved as `UNKNOWN`; signer certificate details and cryptographic verification status; DEX API references with caller signatures and instruction windows; DEX secret/string matches with method cross-references; archive-wide printable IoCs and cloud-service endpoint candidates; native `.so` inventory and printable-string indicators; known packer and dynamic-loading string markers; static ATT&CK Mobile correlations; a Critical/High/Medium/Low review-priority category; correlated JSON; and a structured Markdown investigation report.
+The bundled dataset has 450 rows: 73 `YES`, 369 `NO`, and 8 unknown labels. A major problem is that 339 `NO` rows have “heuristic: possible …” warnings and another 6 mention suspicious behavior. The trainer excludes these 345 ambiguous negatives rather than teaching the model they are benign. This leaves a very small training set, and even the remaining 24 negatives are not independently confirmed clean APKs. The model is experimental and its holdout metrics are unstable.
 
-Runtime expectations in the judges' brief—emulator behavior, screenshots, actual network traffic, and confirmed data exfiltration—are explicitly marked `NOT_PERFORMED`. They require a separately configured isolated Android emulator and packet-capture environment; no emulator integration is configured for this backend. Signature verification uses Android `apksigner` when found on `PATH` or under `ANDROID_SDK_ROOT`/`ANDROID_HOME`; the Java `jarsigner` fallback is restricted to APK v1 signatures. When no suitable verifier exists, the report says `UNAVAILABLE_TOOL`; it never reports certificate extraction as successful verification. A verified signature establishes integrity under its signer key, not signer trust. Permission level data is selected for the APK's target SDK; custom permissions and levels absent from the bundled AOSP definitions remain `UNKNOWN`.
+Do not create synthetic malware rows or change labels just to increase malware counts. A responsible dataset expansion needs real APKs, provenance (hash, source, collection and scan dates), independently defined labels, duplicate/family handling, and the same feature extraction used by this project. The [CICMalDroid 2020 dataset](https://www.unb.ca/cic/datasets/maldroid-2020.html) is a possible research source, but its feature schema is different and its CSV must not be appended directly. Re-extract any acquired APKs using this project's feature pipeline. [AndroZoo](https://androzoo.uni.lu/api_doc) documents VirusTotal detection counts and scan dates; access is subject to its conditions.
 
-ATT&CK Mobile references are rule-based static capability correlations, not technique-execution claims. See [MITRE ATT&CK Mobile techniques](https://attack.mitre.org/techniques/mobile/) and the per-technique source links in each report.
+## Static-analysis boundaries
 
-## Train and evaluate the Random Forest
+- The APK is not executed; dynamic behavior, screenshots, actual network traffic, and exfiltration are not observed.
+- API references, declared permissions, strings, and endpoints are static clues; they do not prove code execution or intent.
+- Signature verification depends on an available verifier (`apksigner`, or limited v1 fallback). A verified signature proves integrity under a signing key, not that the signer is trusted.
+- Permission protection levels are resolved from bundled Android definitions where possible. Custom or unresolved permissions remain `UNKNOWN`.
+- ATT&CK Mobile mappings represent rule-based capability correlations, not confirmed technique execution.
+- Analyzer warnings and failures are included so reviewers can see when an assessment is incomplete.
+
+## Project files that define frontend behavior
+
+| File | Frontend-facing responsibility |
+|---|---|
+| `api_server.py` | Upload API, response JSON, CORS, history, and report downloads |
+| `src/verdict.py` | Combines ML and heuristics; preserves verdict fields and reasons |
+| `src/heuristics.py` | Converts the existing static-risk assessment into a fusion signal |
+| `src/train_baseline.py` | ML training, prediction, model scores, feature coverage, and explanations |
+| `src/risk_assessor.py` | Evidence-linked static review score and categories |
+| `src/ml_feature_aligner.py` | Feature schema, alignment values, and availability states |
+| `src/report_generator.py` | Unified report schema, analyzer coverage, and report generation |
+| `src/evidence_correlator.py` | Correlated findings and their summary |
+| `src/investigation_report.py` | Human-readable Markdown report |
+| `src/analyzers/` and `src/permission_analyzer.py` | Analyzer evidence schemas, statuses, and limitations |
+| `frontend/src/App.jsx` and `frontend/src/App.css` | UI rendering and presentation (not changed by verdict fusion) |
+
+Keep API response keys stable when changing analysis logic. The UI should render `NOT_DETERMINED`, show the reasons and coverage, and keep static review scores separate from model scores. Never label model scores or heuristic points as probabilities.
+
+## Train and evaluate the model
 
 ```powershell
 .\venv\Scripts\python.exe -m src.train_baseline
 ```
 
-The model uses the metadata-defined 505 input features and `detected` (`YES` or `NO`) target. It excludes unknown labels and duplicate feature vectors, selects the operating threshold from out-of-fold predictions on the training partition to maximize balanced accuracy, evaluates that threshold on a separate holdout, then fits a fresh model on all eligible rows. Evaluation includes holdout metrics, threshold trade-offs, and fixed-threshold 5-fold out-of-fold metrics. Unsupported APK features stay null in the aligned report and are median-imputed only inside the model pipeline. Predictions with less than 80% extracted-feature coverage are marked low confidence; forest scores are not calibrated probabilities. The returned feature explanations are sensitivity comparisons, not causal explanations.
+This writes `reports/random_forest_evaluation.json`. The evaluation uses a stratified holdout and cross-validation, and selects the operating threshold using training-partition out-of-fold predictions. These evaluations do not prove performance on newer or independently sourced APKs. Review the dataset exclusions and evaluation report before relying on a score.
 
-The bundled data currently contains only 450 rows before filtering (369 `NO`, 73 `YES`, and 8 unknown labels). Cross-validation makes the evaluation less dependent on one split, but it cannot make this dataset representative. A reliable production claim still requires additional independently sourced APKs, verified labels, temporal and family-level deduplication, and a held-out external test set. Do not add synthetic rows or tune against the external holdout.
+The first run trains and evaluates the model, which can take time. The resulting local model bundle is cached under `reports/model_cache/` and reused by later CLI runs and API server restarts. The cache fingerprint includes the dataset, feature metadata, and training/alignment code; changing any of these triggers retraining. The cache is generated locally and is ignored by Git.
+
+For static analysis, the backend also shares one Androguard APK/DEX analysis across the manifest, certificate, API, string, network, and packer analyzers during a single report run. This avoids several analyzers independently reopening and decoding the same APK. The shared analysis is kept only for that APK request.
 
 ## Tests
 
 ```powershell
 .\venv\Scripts\python.exe -m unittest discover -v
 ```
-
-## Interpretation limits
-
-The included dataset is small and imbalanced, so holdout performance is unstable and cannot establish real-world generalization. Static references do not establish runtime behavior. Extracted endpoints do not establish that a connection was made or that data was exfiltrated. The risk score is a capped review-priority heuristic, not a malware probability. Automated ML classifications are not human confirmation; analyzer warnings and coverage limits remain part of the result.
